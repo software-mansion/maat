@@ -62,7 +62,7 @@ jobs:
       sandbox-digest: ${{ steps.sandbox-digest.outputs.sandbox-digest }}
     steps:
       - uses: actions/checkout@v7.0.1
-      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: astral-sh/setup-uv@v10.4.0
       - run: uv sync
 
       - name: Login to GitHub Container Registry
@@ -313,7 +313,7 @@ jobs:
       PARTIAL_REPORTS_PATH: /tmp/maat-reports
     steps:
       - uses: actions/checkout@v7.0.1
-      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: astral-sh/setup-uv@v10.4.0
       - run: uv sync
 
       - name: Set up Git configuration
