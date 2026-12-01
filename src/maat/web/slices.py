@@ -4,6 +4,7 @@ from typing import Callable, Iterable, Iterator
 from pydantic import BaseModel, Field
 
 from maat.model import Report
+from maat.utils.release_version import ReleaseVersion
 from maat.web.report_info import ReportInfo
 
 # Maximum number of recent nightly reports to show in the "Last N Nightlies" slice
@@ -37,16 +38,20 @@ def make_slices(reports: list[ReportInfo]) -> list[Slice]:
         if t.report.workspace == "release" and is_real_release(t.report)
     ]
 
+    # Stable releases only (no RCs), used for the "Last N" release slices, so that
+    # pre-releases never push the previous stable versions out (and get them gc'd).
+    all_stable_release = [t for t in all_release if is_stable_release(t.report)]
+
     latest_release_by_scarb = max(
         all_release,
         default=None,
-        key=lambda t: t.report.by_version_preferring_scarb,
+        key=by_version_preferring_scarb,
     )
 
     latest_release_by_foundry = max(
         all_release,
         default=None,
-        key=lambda t: t.report.by_version_preferring_foundry,
+        key=by_version_preferring_foundry,
     )
 
     # If there is one report with both the highest scarb and highest foundry version,
@@ -73,25 +78,25 @@ def make_slices(reports: list[ReportInfo]) -> list[Slice]:
     ]
     push_slice(f"Last {len(last_n_nightlies)} Nightlies", last_n_nightlies)
 
-    # Last N(<=3) Scarbs
+    # Last N(<=3) stable Scarbs
     last_n_scarbs = list(
         unique_by(
             # Deduplicate same-scarb-different-foundry runs.
             sorted(
-                all_release,
-                key=lambda t: t.report.by_version_preferring_scarb,
+                all_stable_release,
+                key=by_version_preferring_scarb,
             ),
             key=lambda t: t.report.scarb,
         )
     )[-3:]
     push_slice(f"Last {len(last_n_scarbs)} Scarbs", last_n_scarbs)
 
-    # Last N(<=3) Foundries. Foundry targets 3 last release Scarb versions, so we add all of them.
+    # Last N(<=3) stable Foundries. Foundry targets 3 last release Scarb versions, so we add all of them.
     last_n_foundries = list(
         unique_by_at_most(
             sorted(
-                all_release,
-                key=lambda t: t.report.by_version_preferring_foundry,
+                all_stable_release,
+                key=by_version_preferring_foundry,
             ),
             n=3,
             m=3,
@@ -135,8 +140,35 @@ def unique_by_at_most[T, K](
 
 
 def is_real_release(report: Report) -> bool:
-    for tool in (report.scarb, report.foundry):
-        for prefix in ("nightly-", "dev-"):
-            if tool.startswith(prefix):
-                return False
-    return True
+    """Whether both tools are releases (stable or pre-release), not nightlies etc."""
+    return _versions(report) is not None
+
+
+def is_stable_release(report: Report) -> bool:
+    versions = _versions(report)
+    return versions is not None and all(v.is_stable for v in versions)
+
+
+def by_version_preferring_scarb(t: ReportInfo) -> tuple[ReleaseVersion, ReleaseVersion]:
+    """Semver ordering key (``2.22.0-rc.1 < 2.22.0``) for reports from ``all_release``."""
+    versions = _versions(t.report)
+    assert versions is not None
+    return versions
+
+
+def by_version_preferring_foundry(
+    t: ReportInfo,
+) -> tuple[ReleaseVersion, ReleaseVersion]:
+    """Semver ordering key (``2.22.0-rc.1 < 2.22.0``) for reports from ``all_release``."""
+    versions = _versions(t.report)
+    assert versions is not None
+    scarb, foundry = versions
+    return foundry, scarb
+
+
+def _versions(report: Report) -> tuple[ReleaseVersion, ReleaseVersion] | None:
+    scarb = ReleaseVersion.parse(report.scarb)
+    foundry = ReleaseVersion.parse(report.foundry)
+    if scarb is None or foundry is None:
+        return None
+    return scarb, foundry
