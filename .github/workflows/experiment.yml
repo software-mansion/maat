@@ -216,17 +216,26 @@ jobs:
           echo "::error::Failed to create $VM_NAME after 3 attempts"
           exit 1
 
+      # Failures are expected while the VM boots, so each attempt's stderr is
+      # held back and only the last one is printed if we give up.
       - name: Wait for VM to finish provisioning
         run: |
           for _ in $(seq 1 60); do
-            if scripts/gcp/ssh.sh "$VM_NAME" "$ZONE" 'test -f /var/lib/maat-ready' 2>/dev/null; then
+            rc=0
+            scripts/gcp/ssh.sh "$VM_NAME" "$ZONE" 'test -f /var/lib/maat-ready' \
+              2>ssh-error.log || rc=$?
+            if [ "$rc" -eq 0 ]; then
               echo "VM is ready"
               exit 0
             fi
             sleep 10
           done
-          echo "::error::VM did not become ready within 10 minutes"
           gcloud compute instances get-serial-port-output "$VM_NAME" --zone="$ZONE" || true
+          # Printed after the serial output so it is at the end of the log.
+          # 255 means SSH itself failed; 1 means the VM was reached but not ready.
+          echo "Last SSH attempt exited with status $rc:"
+          cat ssh-error.log
+          echo "::error::VM did not become ready within 10 minutes (last SSH exit status: $rc)"
           exit 1
 
       # Group membership only applies to sessions opened after this one, which
