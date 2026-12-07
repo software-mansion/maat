@@ -64,6 +64,10 @@ Grant the service account:
 `roles/compute.osLogin` is not enough — the workflow runs `sudo usermod`, which needs the admin
 variant.
 
+The workflow also grants the service account `roles/compute.osAdminLogin` on each VM it creates,
+using the permission to set a VM's access policy that `roles/compute.instanceAdmin.v1` includes.
+That grant is deleted together with the VM.
+
 ### Network
 
 Run once per project:

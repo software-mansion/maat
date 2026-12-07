@@ -216,6 +216,20 @@ jobs:
           echo "::error::Failed to create $VM_NAME after 3 attempts"
           exit 1
 
+      # Login access is granted on this VM alone, so the service account needs
+      # no login role on the rest of the project. The grant is deleted together
+      # with the VM. It can take a minute or two to take effect, which the
+      # retries in the next step absorb.
+      - name: Grant the service account login access to the VM
+        env:
+          GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT }}
+        run: |
+          gcloud compute instances add-iam-policy-binding "$VM_NAME" \
+            --zone="$ZONE" \
+            --member="serviceAccount:$GCP_SERVICE_ACCOUNT" \
+            --role=roles/compute.osAdminLogin \
+            --format=none
+
       # Failures are expected while the VM boots, so each attempt's stderr is
       # held back and only the last one is printed if we give up.
       - name: Wait for VM to finish provisioning
@@ -232,7 +246,8 @@ jobs:
           done
           gcloud compute instances get-serial-port-output "$VM_NAME" --zone="$ZONE" || true
           # Printed after the serial output so it is at the end of the log.
-          # 255 means SSH itself failed; 1 means the VM was reached but not ready.
+          # 255 means SSH itself failed. 1 means either that the VM was reached
+          # but is not ready, or that gcloud failed before connecting.
           echo "Last SSH attempt exited with status $rc:"
           cat ssh-error.log
           echo "::error::VM did not become ready within 10 minutes (last SSH exit status: $rc)"
