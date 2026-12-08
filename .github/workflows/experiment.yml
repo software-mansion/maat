@@ -287,6 +287,11 @@ jobs:
           scripts/gcp/ssh.sh "$VM_NAME" "$ZONE" \
             'docker pull "${{ needs.plan.outputs.sandbox-digest }}"'
 
+      - name: Verify the VM's network limits
+        run: |
+          scripts/gcp/ssh.sh "$VM_NAME" "$ZONE" \
+            "bash ~/maat/scripts/gcp/assert-isolation.sh '${{ needs.plan.outputs.sandbox-digest }}'"
+
       - name: Run plan partition
         run: |
           # Detached: a dropped IAP tunnel must not take the multi-hour run
