@@ -27,6 +27,13 @@ from maat.utils.slugify import slugify
 from maat.utils.unique_id import snowflake_id
 
 
+STEP_CAPABILITIES = ["CHOWN", "DAC_OVERRIDE", "FOWNER"]
+"""
+The only Linux capabilities step containers keep. Steps run as root and manage files in the
+cache and workbench, which is all these three cover.
+"""
+
+
 def execute_plan(
     plan: Plan,
     jobs: int | None,
@@ -250,6 +257,9 @@ def docker_run_step(
             labels=labels,
             remove=True,
             networks=[] if network else ["none"],
+            cap_drop=["ALL"],
+            cap_add=STEP_CAPABILITIES,
+            security_options=["no-new-privileges"],
             volumes=volumes,
             workdir=real_workdir,
             stream=True,
