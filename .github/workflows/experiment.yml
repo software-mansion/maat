@@ -282,10 +282,11 @@ jobs:
             scripts/gcp/ssh.sh "$VM_NAME" "$ZONE" \
               'docker login ghcr.io -u ${{ github.actor }} --password-stdin'
 
+      # The registry login is only needed for the pull, so it does not outlive it.
       - name: Pull sandbox image from GitHub Container Registry
         run: |
           scripts/gcp/ssh.sh "$VM_NAME" "$ZONE" \
-            'docker pull "${{ needs.plan.outputs.sandbox-digest }}"'
+            'rc=0; docker pull "${{ needs.plan.outputs.sandbox-digest }}" || rc=$?; docker logout ghcr.io; exit $rc'
 
       - name: Verify the VM's network limits
         run: |
