@@ -173,6 +173,9 @@ def _execute_test(
                     workdir=step.workdir,
                     extra_binds=step.binds or None,
                     timeout=step.timeout,
+                    # Setup steps download sources and dependencies. Every later step
+                    # works from what they fetched and needs no network.
+                    network=step.setup,
                     stream_logs=step.timeout is not None
                     or bool(os.environ.get("MAAT_STREAM_LOGS")),
                 )
@@ -200,8 +203,19 @@ def docker_run_step(
     extra_binds: list[list[str]] | None = None,
     timeout: float | None = None,
     stream_logs: bool = False,
+    network: bool = True,
 ) -> int:
+    """
+    Runs one step in a fresh container and returns its exit code.
+
+    With ``network=False`` the container gets no network interface apart from loopback, and
+    Scarb is told to work offline so that it uses its cache instead of failing on a lookup.
+    """
     exit_code = 0
+
+    env = dict(env or {})
+    if not network:
+        env.setdefault("SCARB_OFFLINE", "true")
 
     if container_name is None:
         container_name = f"maat-{snowflake_id()}"
@@ -231,10 +245,11 @@ def docker_run_step(
         stream = docker.container.run(
             image=image,
             command=command,
-            envs=env or {},
+            envs=env,
             name=container_name,
             labels=labels,
             remove=True,
+            networks=[] if network else ["none"],
             volumes=volumes,
             workdir=real_workdir,
             stream=True,
