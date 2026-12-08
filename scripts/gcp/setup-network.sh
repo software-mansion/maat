@@ -12,9 +12,11 @@
 #      explicitly peered, so nothing here can reach the default network (or any
 #      other) over internal IPs. Do not peer this network, and do not attach a
 #      Cloud Router, VPN, or Interconnect to it.
-#   2. An egress deny for all private address space, which stops VMs reaching
-#      internal IPs anywhere -- including each other -- even if someone later
-#      peers this network by mistake.
+#   2. Egress limited to what a run needs: HTTP(S) to public addresses and DNS
+#      to the resolvers containers use. Everything else is denied, and private
+#      address space is denied on every port -- which stops VMs reaching
+#      internal IPs anywhere, including each other, even if someone later peers
+#      this network by mistake.
 #   3. Ingress from the IAP range only, so nothing can connect in.
 #
 # Combined with `--no-service-account --no-scopes` on the instance (see the
@@ -52,11 +54,13 @@ SUBNET="maat-subnet"
 SUBNET_RANGE="${SUBNET_RANGE:-10.200.0.0/24}"
 TAG="maat-runner"
 
-# Every private range. Includes this subnet's own range, so experiment VMs
-# cannot reach each other -- partitions must stay independent. 100.64.0.0/10
-# (RFC 6598 shared address space) is one a peered network could plausibly use
-# internally, alongside the classic RFC 1918 ranges.
-PRIVATE_RANGES="10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10"
+# Every private or otherwise non-public range. Includes this subnet's own
+# range, so experiment VMs cannot reach each other -- partitions must stay
+# independent. The ranges beyond RFC 1918 (shared address space, benchmarking,
+# reserved) are ones a peered network could plausibly use internally.
+PRIVATE_RANGES="10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,198.18.0.0/15,240.0.0.0/4"
+# The resolvers Docker is configured with in scripts/gcp/startup.sh.
+DNS_RESOLVERS="8.8.8.8/32,8.8.4.4/32"
 
 # The complete set of firewall rules on the network, one per line:
 #
@@ -65,14 +69,16 @@ PRIVATE_RANGES="10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10"
 # Ranges are sources for INGRESS and destinations for EGRESS. Lower priority
 # numbers win.
 #
-#   allow-iap-ssh         IAP is the only way in. The range is IAP's fixed
-#                         forwarding range; traffic from it is already
-#                         authenticated by IAP.
-#   deny-ingress          Redundant with the implied deny, but survives someone
-#                         adding a broad allow rule at default priority.
-#   deny-egress-private   Wins over the allow rule below for private ranges.
-#   allow-egress-internet Public internet stays open: the run pulls the sandbox
-#                         image and dependencies.
+#   allow-iap-ssh        IAP is the only way in. The range is IAP's fixed
+#                        forwarding range; traffic from it is already
+#                        authenticated by IAP.
+#   deny-ingress         Redundant with the implied deny, but survives someone
+#                        adding a broad allow rule at default priority.
+#   deny-egress-private  Wins over the allow rules below for private ranges.
+#   allow-egress-dns     Name resolution for containers.
+#   allow-egress-web     Image, package and source downloads.
+#   deny-egress          GCP's implied egress rule is ALLOW, so without this
+#                        the two allow rules above would restrict nothing.
 #
 # Egress to the metadata server (169.254.169.254) is always permitted by GCP
 # regardless of firewall rules, so OS Login and the startup script still work.
@@ -80,11 +86,13 @@ RULES="
 ${NETWORK}-allow-iap-ssh|INGRESS|1000|ALLOW|tcp:22|35.235.240.0/20|${TAG}
 ${NETWORK}-deny-ingress|INGRESS|65000|DENY|all|0.0.0.0/0|
 ${NETWORK}-deny-egress-private|EGRESS|1000|DENY|all|${PRIVATE_RANGES}|
-${NETWORK}-allow-egress-internet|EGRESS|2000|ALLOW|all|0.0.0.0/0|
+${NETWORK}-allow-egress-dns|EGRESS|2000|ALLOW|tcp:53,udp:53|${DNS_RESOLVERS}|
+${NETWORK}-allow-egress-web|EGRESS|2000|ALLOW|tcp:80,tcp:443|0.0.0.0/0|
+${NETWORK}-deny-egress|EGRESS|65000|DENY|all|0.0.0.0/0|
 "
 
 # Rules earlier versions of this script created that are no longer wanted.
-RETIRED_RULES=""
+RETIRED_RULES="${NETWORK}-allow-egress-internet"
 
 problems=0
 problem() {
