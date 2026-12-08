@@ -57,16 +57,16 @@ Grant the service account:
 
 | Role | Why |
 | --- | --- |
-| `roles/compute.instanceAdmin.v1` | Create and delete experiment VMs |
-| `roles/compute.osAdminLogin` | SSH to the VM *with sudo* (the startup flow needs root) |
+| `roles/compute.instanceAdmin.v1` | Create and delete experiment VMs, and grant login access on them |
 | `roles/iap.tunnelResourceAccessor` | Open the IAP SSH tunnel |
 
-`roles/compute.osLogin` is not enough — the workflow runs `sudo usermod`, which needs the admin
-variant.
+**Do not grant the service account a login role on the project.** The workflow grants it
+`roles/compute.osAdminLogin` itself, on each VM right after creating it, so the service account can
+only log in to its own experiment VMs. That grant is deleted together with the VM. A project-wide
+login role would let the service account log in to every VM in the project.
 
-The workflow also grants the service account `roles/compute.osAdminLogin` on each VM it creates,
-using the permission to set a VM's access policy that `roles/compute.instanceAdmin.v1` includes.
-That grant is deleted together with the VM.
+The workflow uses the admin variant because `roles/compute.osLogin` is not enough — it runs
+`sudo usermod`, which needs root.
 
 ### Network
 
