@@ -1,16 +1,27 @@
 # Automated Triage
 
 `./maat triage REPORT` analyses a report by comparing it against earlier reports, called
-*pivots*. Each section below describes one step; everything except the Claude step is
-deterministic.
+*pivots*. Each section below describes one step; everything except the LLM step is
+deterministic. Triage runs locally, with your own `claude` (Claude Code) or `codex` login; it
+doesn't need an API key and publishes nothing.
 
-## Running locally
+## Running
 
 ```shell
 ./maat triage reports/<report>.json --pivots-only
-./maat triage reports/<report>.json -o /tmp/a.json
-./maat triage reports/<report>.json --pivot <pivot-report> -o /tmp/a.json   # choose pivots by hand
+
+# Deterministic part only, plus the exact prompt the LLM would get:
+./maat triage reports/<report>.json --no-llm --dry-run /tmp/prompt.txt -o /tmp/a.json
+
+# Full run with Claude Code (default) or Codex:
+./maat triage reports/<report>.json
+./maat triage reports/<report>.json --llm codex
+
+# Pick pivots by hand, e.g. to compare prompt changes:
+./maat triage reports/<report>.json --pivot <pivot-report> -o /tmp/a.json
 ```
+
+Without `-o`, the analysis goes to `analyses/<report>.json`, which git ignores.
 
 ## Pivots
 
@@ -81,3 +92,33 @@ primary pivot and the target, via the GitHub compare API. Stable and pre-release
 their `v*` tags; nightly and dev source commits come from the `scarb-nightlies` and
 `starknet-foundry-nightlies` release notes; the Cairo version comes from Scarb's `Cargo.toml`.
 A local run uses your `gh` login for the GitHub API.
+
+## LLM
+
+`triage/llm.py`. One structured-output request, with no tools, that classifies each change
+(toolchain regression, intended breaking change, project change, flaky, infra, harness, known
+issue, performance) and proposes action items. Logs are passed as untrusted data. The prompt
+asks for zero findings when nothing changed.
+
+`triage/backends.py` sends it to a local CLI, chosen with `--llm` (or `MAAT_TRIAGE_LLM`):
+
+| `--llm`            | Needs                         | Model                                                   |
+|--------------------|-------------------------------|---------------------------------------------------------|
+| `claude` (default) | `claude` on `PATH`, logged in | `MAAT_TRIAGE_MODEL`, default `claude-opus-5-5`          |
+| `codex`            | `codex` on `PATH`, logged in  | `MAAT_TRIAGE_CODEX_MODEL`, default: Codex's own default |
+
+`MAAT_TRIAGE_EFFORT` (default `high`) sets the effort; `max` becomes `xhigh` for Codex. The CLI
+runs in an empty temporary directory with every tool, MCP server, hook, plugin and instruction
+file turned off, so the model answers from the prompt alone. Codex runs with
+`--ignore-user-config`, so `~/.codex/config.toml` does not apply. A missing or failing CLI is
+recorded in the analysis and the deterministic part is still written.
+
+Guardrails (`triage/pipeline.py`):
+
+* Project names, commit SHAs and lint kinds the input doesn't contain are dropped.
+* The status is forced to green when the diff shows no new failures, no performance
+  regression and no significant lint change.
+* The status is raised to amber when regressions are left unexplained.
+* The status is raised to amber when a significant lint diagnostic change isn't attributed
+  (per kind) to an intended change with a suspected upstream commit.
+* Without the LLM, the status is green or amber, never red.

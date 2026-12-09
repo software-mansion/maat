@@ -692,7 +692,8 @@ def rerun_all(
 
 
 @cli.command(
-    help="Compare a report against automatically chosen pivots and write the analysis JSON."
+    help="Compare a report against automatically chosen pivots, triage the differences "
+    "with a local Claude Code or Codex and write the analysis JSON."
 )
 @click.argument("report", type=PathParamType, required=True)
 @click.option(
@@ -708,6 +709,23 @@ def rerun_all(
     help="Analysis JSON output path. Defaults to analyses/<report>.json.",
 )
 @click.option(
+    "--llm",
+    "backend",
+    type=click.Choice(["claude", "codex"]),
+    default="claude",
+    show_default=True,
+    envvar="MAAT_TRIAGE_LLM",
+    help="Local, logged-in CLI that classifies the changes: Claude Code or Codex.",
+)
+@click.option(
+    "--no-llm", is_flag=True, help="Skip the LLM step; deterministic analysis only."
+)
+@click.option(
+    "--dry-run",
+    type=click.Path(dir_okay=False, path_type=Path),
+    help="Write the LLM prompt to this file instead of calling the LLM.",
+)
+@click.option(
     "--pivots-only",
     is_flag=True,
     help="Only print the automatically chosen pivots and why, then exit.",
@@ -716,6 +734,9 @@ def triage(
     report: Path,
     pivots: tuple[str, ...],
     output: Path | None,
+    backend: str,
+    no_llm: bool,
+    dry_run: Path | None,
     pivots_only: bool,
 ) -> None:
     from maat.triage.pivot import MissingPivotError
@@ -730,6 +751,8 @@ def triage(
         analysis = run_triage(
             report_path=report,
             pivot_names=list(pivots) or None,
+            backend=None if no_llm else backend,  # type: ignore[arg-type]
+            dry_run_prompt=dry_run,
         )
     except MissingPivotError as e:
         raise click.ClickException(str(e)) from e
