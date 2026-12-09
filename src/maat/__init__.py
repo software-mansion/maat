@@ -693,7 +693,7 @@ def rerun_all(
 
 @cli.command(
     help="Compare a report against automatically chosen pivots, triage the differences "
-    "with a local Claude Code or Codex and write the analysis JSON."
+    "with a local Claude Code or Codex and write the analysis JSON (and optionally an HTML page)."
 )
 @click.argument("report", type=PathParamType, required=True)
 @click.option(
@@ -707,6 +707,11 @@ def rerun_all(
     "--output",
     type=click.Path(dir_okay=False, path_type=Path),
     help="Analysis JSON output path. Defaults to analyses/<report>.json.",
+)
+@click.option(
+    "--html",
+    type=click.Path(dir_okay=False, path_type=Path),
+    help="Also render the analysis page to this path.",
 )
 @click.option(
     "--llm",
@@ -734,6 +739,7 @@ def triage(
     report: Path,
     pivots: tuple[str, ...],
     output: Path | None,
+    html: Path | None,
     backend: str,
     no_llm: bool,
     dry_run: Path | None,
@@ -747,6 +753,7 @@ def triage(
             return
 
         from maat.triage.pipeline import run_triage
+        from maat.triage.render import render_analysis
 
         analysis = run_triage(
             report_path=report,
@@ -762,6 +769,12 @@ def triage(
     output.write_text(analysis.model_dump_json(indent=2) + "\n", encoding="utf-8")
     log(f"💾 analysis written to {output}")
     log(f"{analysis.status.upper()}: {analysis.headline}")
+
+    if html:
+        available = {p.stem for p in (REPO / "reports").glob("*.json")}
+        html.parent.mkdir(parents=True, exist_ok=True)
+        html.write_text(render_analysis(analysis, available), encoding="utf-8")
+        log(f"🌐 HTML written to {html}")
 
 
 def _print_pivots(report: Path) -> None:
