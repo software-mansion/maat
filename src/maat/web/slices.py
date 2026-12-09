@@ -1,13 +1,39 @@
-from collections import defaultdict
+"""
+Report slices shown in the web UI.
+
+Slices also drive ``gc-reports``: every report that is not part of a slice other than
+"All" gets deleted. The retention policy is therefore defined here:
+
+- release reports for the last ``MAX_STABLE_SCARBS`` stable Scarb versions, with every
+  stable Foundry they were run with (the latest run of each pairing),
+- the latest Scarb release candidate, as long as it is newer than the latest stable,
+- the last ``MAX_RECENT_NIGHTLIES`` nightly reports,
+- the last ``MAX_RECENT_DEVS`` Scarb dev-build reports not older than ``MAX_DEV_AGE``.
+"""
+
+import re
+from datetime import datetime, timedelta, timezone
 from typing import Callable, Iterable, Iterator
 
 from pydantic import BaseModel, Field
 
 from maat.model import Report
+from maat.utils.release_version import ReleaseVersion
 from maat.web.report_info import ReportInfo
 
-# Maximum number of recent nightly reports to show in the "Last N Nightlies" slice
-MAX_RECENT_NIGHTLIES = 5
+# Number of the most recent stable Scarb versions to keep.
+MAX_STABLE_SCARBS = 3
+
+# Maximum number of recent nightly reports to show in the "Last N Nightlies" slice.
+MAX_RECENT_NIGHTLIES = 2
+
+# Maximum number of recent Scarb dev-build reports to show in the "Last N Dev Builds" slice.
+MAX_RECENT_DEVS = 2
+
+# Scarb dev-build reports older than this are dropped regardless of MAX_RECENT_DEVS.
+MAX_DEV_AGE = timedelta(days=90)
+
+_DEV_BUILD = re.compile(r"^dev-\d{4}-\d{2}-\d{2}(?:\.\d+)?$")
 
 
 class Slice(BaseModel):
@@ -16,7 +42,8 @@ class Slice(BaseModel):
     default: bool = False
 
 
-def make_slices(reports: list[ReportInfo]) -> list[Slice]:
+def make_slices(reports: list[ReportInfo], now: datetime | None = None) -> list[Slice]:
+    now = now or datetime.now(timezone.utc)
     slices = []
 
     def push_slice(title: str, reps: list[ReportInfo], default: bool = False):
@@ -25,84 +52,69 @@ def make_slices(reports: list[ReportInfo]) -> list[Slice]:
             slices.append(sl)
 
     all_nightly = [t for t in reports if t.report.workspace == "nightly"]
+    last_nightlies = sorted(all_nightly, key=_created_at)[-MAX_RECENT_NIGHTLIES:]
 
-    # Get the latest nightly report by creation time
-    latest_nightly = []
-    if all_nightly:
-        latest_nightly = [max(all_nightly, key=lambda t: t.report.created_at)]
-
+    # Release reports with both tools being releases (stable or pre-release).
     all_release = [
         t
         for t in reports
-        if t.report.workspace == "release" and is_real_release(t.report)
+        if t.report.workspace == "release" and _versions(t.report) is not None
     ]
 
-    latest_release_by_scarb = max(
-        all_release,
-        default=None,
-        key=lambda t: t.report.by_version_preferring_scarb,
+    # Stable Scarb x stable Foundry pairings for the last N stable Scarbs.
+    stable_release = [t for t in all_release if is_stable_release(t.report)]
+    last_stable_scarbs = sorted({_scarb(t) for t in stable_release})[
+        -MAX_STABLE_SCARBS:
+    ]
+    stable_pairings = sorted(
+        latest_by(
+            (t for t in stable_release if _scarb(t) in last_stable_scarbs),
+            key=lambda t: (_scarb(t), _foundry(t)),
+        ),
+        key=lambda t: (_scarb(t), _foundry(t)),
     )
 
-    latest_release_by_foundry = max(
-        all_release,
+    # One report per Scarb: the one with the newest Foundry.
+    last_scarbs = list(unique_by(stable_pairings, key=_scarb))
+
+    # Latest Scarb release candidate, only while it's newer than the latest stable Scarb.
+    latest_rc = max(
+        (t for t in all_release if not _scarb(t).is_stable),
+        key=lambda t: (_scarb(t), _foundry(t), _created_at(t)),
         default=None,
-        key=lambda t: t.report.by_version_preferring_foundry,
     )
-
-    # If there is one report with both the highest scarb and highest foundry version,
-    # then this will be one item. Otherwise, this will be a pair.
-    latest_release: list[ReportInfo] = []
-    if latest_release_by_scarb:
-        latest_release.append(latest_release_by_scarb)
-
-        if (
-            latest_release_by_foundry
-            and latest_release_by_foundry != latest_release_by_scarb
-        ):
-            latest_release.append(latest_release_by_foundry)
+    if latest_rc and last_scarbs and _scarb(latest_rc) < _scarb(last_scarbs[-1]):
+        latest_rc = None
 
     # Nightly vs (Latest) Release
-    if latest_nightly and latest_release:
+    latest_release = [*last_scarbs[-1:], *([latest_rc] if latest_rc else [])]
+    if last_nightlies and latest_release:
         push_slice(
-            "Nightly vs Release", [*latest_nightly, *latest_release], default=True
+            "Nightly vs Release", [last_nightlies[-1], *latest_release], default=True
         )
 
-    # Last N Nightlies
-    last_n_nightlies = sorted(all_nightly, key=lambda t: t.report.created_at)[
-        -MAX_RECENT_NIGHTLIES:
+    push_slice(f"Last {len(last_nightlies)} Nightlies", last_nightlies)
+
+    push_slice(f"Last {len(last_scarbs)} Scarbs", last_scarbs)
+
+    # All Foundries the last stable Scarbs were run with, ordered by Foundry. Only shown
+    # (and needed for retention) if some Scarb was run with more than one Foundry.
+    if len(stable_pairings) > len(last_scarbs):
+        push_slice(
+            f"Last {len(last_scarbs)} Scarbs × Foundries",
+            sorted(stable_pairings, key=lambda t: (_foundry(t), _scarb(t))),
+        )
+
+    # Last N Scarb dev builds, skipping ones older than MAX_DEV_AGE.
+    recent_devs = [
+        t
+        for t in reports
+        if t.report.workspace == "release"
+        and _DEV_BUILD.match(t.report.scarb)
+        and now - _created_at(t) <= MAX_DEV_AGE
     ]
-    push_slice(f"Last {len(last_n_nightlies)} Nightlies", last_n_nightlies)
-
-    # Last N(<=3) Scarbs
-    last_n_scarbs = list(
-        unique_by(
-            # Deduplicate same-scarb-different-foundry runs.
-            sorted(
-                all_release,
-                key=lambda t: t.report.by_version_preferring_scarb,
-            ),
-            key=lambda t: t.report.scarb,
-        )
-    )[-3:]
-    push_slice(f"Last {len(last_n_scarbs)} Scarbs", last_n_scarbs)
-
-    # Last N(<=3) Foundries. Foundry targets 3 last release Scarb versions, so we add all of them.
-    last_n_foundries = list(
-        unique_by_at_most(
-            sorted(
-                all_release,
-                key=lambda t: t.report.by_version_preferring_foundry,
-            ),
-            n=3,
-            m=3,
-            key=lambda t: t.report.foundry,
-        )
-    )
-
-    push_slice(
-        f"Last {len({x.report.foundry for x in last_n_foundries})} Foundries",
-        last_n_foundries,
-    )
+    last_devs = sorted(recent_devs, key=_created_at)[-MAX_RECENT_DEVS:]
+    push_slice(f"Last {len(last_devs)} Dev Builds", last_devs)
 
     # Finally, the "All" slice.
     push_slice("All", reports)
@@ -110,33 +122,48 @@ def make_slices(reports: list[ReportInfo]) -> list[Slice]:
     return slices
 
 
-def unique_by[T, K](iterable: Iterable[T], /, key: Callable[[T], K]) -> Iterator[T]:
-    buckets: dict[K, T] = {}
-    for item in iterable:
-        k = key(item)
-        buckets[k] = item
+def latest_by[K](
+    iterable: Iterable[ReportInfo], /, key: Callable[[ReportInfo], K]
+) -> Iterator[ReportInfo]:
+    """Keep the most recently created report for each key."""
+    buckets: dict[K, ReportInfo] = {}
+    for item in sorted(iterable, key=_created_at):
+        buckets[key(item)] = item
     yield from buckets.values()
 
 
-def unique_by_at_most[T, K](
-    iterable: Iterable[T],
-    /,
-    n: int,
-    m: int,
-    key: Callable[[T], K],
-) -> Iterator[T]:
-    buckets = defaultdict(list)
+def unique_by[T, K](iterable: Iterable[T], /, key: Callable[[T], K]) -> Iterator[T]:
+    """Keep the last item for each key."""
+    buckets: dict[K, T] = {}
     for item in iterable:
-        k = key(item)
-        buckets[k].append(item)
-    for bucket in list(buckets.values())[-n:]:
-        for item in bucket[-m:]:
-            yield item
+        buckets[key(item)] = item
+    yield from buckets.values()
 
 
-def is_real_release(report: Report) -> bool:
-    for tool in (report.scarb, report.foundry):
-        for prefix in ("nightly-", "dev-"):
-            if tool.startswith(prefix):
-                return False
-    return True
+def is_stable_release(report: Report) -> bool:
+    versions = _versions(report)
+    return versions is not None and all(v.is_stable for v in versions)
+
+
+def _versions(report: Report) -> tuple[ReleaseVersion, ReleaseVersion] | None:
+    scarb = ReleaseVersion.parse(report.scarb)
+    foundry = ReleaseVersion.parse(report.foundry)
+    if scarb is None or foundry is None:
+        return None
+    return scarb, foundry
+
+
+def _scarb(t: ReportInfo) -> ReleaseVersion:
+    version = ReleaseVersion.parse(t.report.scarb)
+    assert version is not None
+    return version
+
+
+def _foundry(t: ReportInfo) -> ReleaseVersion:
+    version = ReleaseVersion.parse(t.report.foundry)
+    assert version is not None
+    return version
+
+
+def _created_at(t: ReportInfo) -> datetime:
+    return t.report.created_at
