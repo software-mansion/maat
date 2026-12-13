@@ -11,14 +11,14 @@ doesn't need an API key and publishes nothing.
 ./maat triage reports/<report>.json --pivots-only
 
 # Deterministic part only, plus the exact prompt the LLM would get:
-./maat triage reports/<report>.json --no-llm --dry-run /tmp/prompt.txt -o /tmp/a.json
+./maat triage reports/<report>.json --no-llm --dry-run /tmp/prompt.txt --html /tmp/a.html -o /tmp/a.json
 
-# Full run with Claude Code (default) or Codex:
-./maat triage reports/<report>.json
-./maat triage reports/<report>.json --llm codex
+# Full run with Claude Code (default) or Codex, with the analysis page:
+./maat triage reports/<report>.json --html /tmp/a.html
+./maat triage reports/<report>.json --llm codex --html /tmp/a.html
 
 # Pick pivots by hand, e.g. to compare prompt changes:
-./maat triage reports/<report>.json --pivot <pivot-report> -o /tmp/a.json
+./maat triage reports/<report>.json --pivot <pivot-report> --html /tmp/a.html -o /tmp/a.json
 ```
 
 Without `-o`, the analysis goes to `analyses/<report>.json`, which git ignores.
@@ -122,3 +122,10 @@ Guardrails (`triage/pipeline.py`):
 * The status is raised to amber when a significant lint diagnostic change isn't attributed
   (per kind) to an intended change with a suspected upstream commit.
 * Without the LLM, the status is green or amber, never red.
+
+## Analysis page
+
+`triage/render.py`. A static page with only the essentials: status, compared reports (with
+side-by-side links into the report viewer), action items (with a rerun command and pre-filled
+issue links), findings, change tables, performance, drift and upstream commits.
+`./maat triage --html <file>` writes it to that file; open it in a browser.
