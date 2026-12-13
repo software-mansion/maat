@@ -14,9 +14,7 @@ def this_maat_commit() -> str:
         return env
 
     return (
-        subprocess.check_output(
-            ["git", "rev-parse", "--short", "HEAD"], cwd=REPO
-        )
+        subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], cwd=REPO)
         .decode("utf-8")
         .strip()
     )

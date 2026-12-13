@@ -14,3 +14,6 @@ wheels/
 
 # Maat plans
 maat-plan.json
+
+# Triage output
+/analyses/
