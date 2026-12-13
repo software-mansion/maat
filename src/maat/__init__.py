@@ -689,5 +689,22 @@ def rerun_all(
         subprocess.run(cmd, check=True)
 
 
+@cli.command(
+    help="Show which earlier reports (pivots) REPORT should be compared against, and why."
+)
+@click.argument("report", type=PathParamType, required=True)
+def triage(report: Path) -> None:
+    from maat.triage.catalog import build_catalog, read_named_report
+    from maat.triage.pivot import MissingPivotError, choose_pivots
+
+    try:
+        pivots = choose_pivots(read_named_report(report), build_catalog())
+    except MissingPivotError as e:
+        raise click.ClickException(str(e)) from e
+
+    for p in pivots:
+        click.echo(f"{p.name}\t{p.reason}")
+
+
 if __name__ == "__main__":
     cli()
