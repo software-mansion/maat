@@ -17,7 +17,6 @@ from pydantic import (
 from maat.hardware import HardwareEnvironment
 from maat.installation import REPO, this_maat_commit
 from maat.utils.shell import join_command, inline_env, add_workdir
-from maat.utils.smart_sort import smart_sort_key
 
 type Semver = str
 type ImageId = str
@@ -339,14 +338,6 @@ class Report(BaseModel):
     total_execution_time: timedelta
     tests: list[TestReport] = []
     hardware: list[HardwareEnvironment] = []
-
-    @property
-    def by_version_preferring_scarb(self):
-        return smart_sort_key(self.scarb), smart_sort_key(self.foundry)
-
-    @property
-    def by_version_preferring_foundry(self):
-        return smart_sort_key(self.foundry), smart_sort_key(self.scarb)
 
     @model_validator(mode="after")
     def validate_unique_test_names(self) -> Self:
