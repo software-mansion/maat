@@ -59,6 +59,7 @@ Grant the service account:
 | --- | --- |
 | `roles/compute.instanceAdmin.v1` | Create and delete experiment VMs, and grant login access on them |
 | `roles/iap.tunnelResourceAccessor` | Open the IAP SSH tunnel |
+| `roles/compute.networkViewer` | Read the network, firewall rules, routes and routers for `setup-network.sh --check` |
 
 **Do not grant the service account a login role on the project.** The workflow grants it
 `roles/compute.osAdminLogin` itself, on each VM right after creating it, so the service account can
@@ -70,13 +71,16 @@ The workflow uses the admin variant because `roles/compute.osLogin` is not enoug
 
 ### Network
 
-Run once per project:
+Run once per project, and again whenever the script changes:
 
 ```shell
 ZONE=europe-west4-a scripts/gcp/setup-network.sh
 ```
 
-This creates the isolated network the VMs run in. See [Network isolation](#network-isolation) for
+This creates the isolated network the VMs run in, and replaces any firewall rule that no longer
+matches the script. The experiment workflow runs the same script with `--check` before creating
+VMs, and stops if the live network differs from it. So a change to the script has to be applied
+to the project before the change reaches `main`. See [Network isolation](#network-isolation) for
 what it builds and why.
 
 ### Repository variables
@@ -113,15 +117,19 @@ Experiment VMs run arbitrary third-party code. Every package Ma'at builds comes 
 ecosystem, and `scarb build` executes build scripts and procedural macros from those packages. Treat
 a VM as hostile and keep it away from anything else in the project.
 
-`scripts/gcp/setup-network.sh` builds the boundary. It is enforced in four independent places, so no
-single mistake opens it up:
+`scripts/gcp/setup-network.sh` builds the network boundary, and the VM and its containers add their
+own limits. It is enforced in several independent places, so no single mistake opens it up:
 
 | Layer | Effect |
 | --- | --- |
 | Dedicated custom-mode VPC (`maat-net`) | VPCs do not route to one another unless peered. Nothing on this network can reach the default network, or any other, over internal IPs. |
-| Egress deny for `10/8`, `172.16/12`, `192.168/16`, `100.64.0.0/10` | VMs cannot reach *any* internal address — including each other, and including anything that would become reachable if this VPC were ever peered by mistake. |
+| Egress deny for `10/8`, `172.16/12`, `192.168/16`, `100.64.0.0/10`, `198.18.0.0/15`, `240.0.0.0/4` | VMs cannot reach *any* internal address — including each other, and including anything that would become reachable if this VPC were ever peered by mistake. |
+| Egress allowed only to TCP 80/443, plus DNS to `8.8.8.8` and `8.8.4.4` | A VM can download images, packages and sources, and nothing else. |
 | Ingress from `35.235.240.0/20` only | Only IAP can connect in, and IAP authenticates before forwarding. Everything else is denied. |
 | `--no-service-account --no-scopes` | The VM holds no GCP credentials, so it cannot call the API even for resources it could route to. |
+| No network for steps after setup | Only setup steps (checkout, patching, `scarb fetch`) run in a container with a network. Every later step — builds, lints, tests, the language server — runs with `--network none` and `SCARB_OFFLINE=true`. |
+| Link-local range dropped for containers | Containers cannot reach the instance metadata service. `scripts/gcp/startup.sh` adds the rule and points Docker at public DNS instead. |
+| Reduced container privileges | Step containers keep only the `CHOWN`, `DAC_OVERRIDE` and `FOWNER` capabilities and run with `no-new-privileges`. |
 
 The egress deny covers the VM's own subnet, so the four partition VMs cannot see each other either.
 That is deliberate: partitions are meant to be independent, and it removes a route for one
@@ -135,43 +143,41 @@ Two constraints to preserve if you edit any of this:
   business reaching the GCP API.
 
 Egress to the metadata server (`169.254.169.254`) is permitted by GCP regardless of firewall rules,
-which is what lets OS Login and the startup script work. It exposes nothing here — with no service
-account attached, the metadata server holds no tokens to steal.
+which is what lets OS Login and the startup script work on the VM itself. With no service account
+attached it holds no tokens, and containers are kept away from it by the rule in `startup.sh`.
+
+Because steps after setup have no network, a project whose build or tests download something will
+fail there. That is intended: anything a project needs has to be fetched by `scarb fetch`.
+
+The registry login used to pull the sandbox image is removed from the VM as soon as the pull
+finishes.
 
 ### Verifying the boundary
 
-The firewall rules have not been exercised against a live project. On the first run, confirm from a
-VM that internal egress is actually dead — a deny rule with a typo'd range fails open and looks
-identical to a working one until someone checks:
+Two checks run on every experiment, and either one failing stops the partition before any project
+is built:
+
+- `scripts/gcp/setup-network.sh --check` compares the live network with the script: the exact set
+  of firewall rules, no peerings, no Cloud Router, no extra routes, Private Google Access off.
+- `scripts/gcp/assert-isolation.sh` runs on the VM and probes from inside sandbox containers:
+  public HTTPS works, other ports do not, the metadata service is unreachable, a container without
+  a network reaches nothing, and the VM has no service account.
+
+Neither can see firewall policies set above the project. Those are evaluated before the rules here
+and can override them, so check for them by hand when setting a project up:
+
+```shell
+gcloud compute networks get-effective-firewalls maat-net
+```
+
+To confirm from a VM that internal egress is dead against a real target:
 
 ```shell
 gcloud compute ssh maat-debug --zone="$ZONE" --tunnel-through-iap
 
-# Should all hang and time out:
-curl -sS --max-time 5 http://10.0.0.1/ ; echo "exit=$?"
-nc -zv -w 5 10.128.0.2 22 ; echo "exit=$?"
-# Pick a real internal IP from your default network for a meaningful test:
+# Should hang and time out. Use the internal IP of something you actually run:
 nc -zv -w 5 <internal-ip-of-something-you-run> 22 ; echo "exit=$?"
-
-# Should succeed (the run depends on it):
-curl -sS --max-time 10 -o /dev/null -w '%{http_code}\n' https://ghcr.io/v2/
-
-# Should fail -- no service account is attached:
-curl -sS --max-time 5 -H 'Metadata-Flavor: Google' \
-  http://169.254.169.254/computeMetadata/v1/instance/service-accounts/ ; echo "exit=$?"
 ```
-
-You can also check reachability without a VM using Connectivity Tests, which evaluates the rules
-rather than the live path:
-
-```shell
-gcloud network-management connectivity-tests create maat-isolation-check \
-  --source-instance="projects/$PROJECT/zones/$ZONE/instances/maat-debug" \
-  --destination-instance="projects/$PROJECT/zones/$ZONE/instances/<some-other-vm>" \
-  --protocol=TCP --destination-port=22
-```
-
-Expect a `UNREACHABLE` result with the drop attributed to the egress deny rule.
 
 ## Pinning the CPU model
 
