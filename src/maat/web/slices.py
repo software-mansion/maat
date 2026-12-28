@@ -6,7 +6,8 @@ Slices also drive ``gc-reports``: every report that is not part of a slice other
 
 - release reports for the last ``MAX_STABLE_SCARBS`` stable Scarb versions, with every
   stable Foundry they were run with (the latest run of each pairing),
-- the latest Scarb release candidate, as long as it is newer than the latest stable,
+- all Scarb release candidates of versions without a stable release yet (the latest
+  run of each pairing), e.g. every ``2.23.0-rc.N`` while the latest stable is ``2.22.0``,
 - the last ``MAX_RECENT_NIGHTLIES`` nightly reports,
 - the last ``MAX_RECENT_DEVS`` Scarb dev-build reports not older than ``MAX_DEV_AGE``.
 """
@@ -77,14 +78,23 @@ def make_slices(reports: list[ReportInfo], now: datetime | None = None) -> list[
     # One report per Scarb: the one with the newest Foundry.
     last_scarbs = list(unique_by(stable_pairings, key=_scarb))
 
-    # Latest Scarb release candidate, only while it's newer than the latest stable Scarb.
-    latest_rc = max(
-        (t for t in all_release if not _scarb(t).is_stable),
-        key=lambda t: (_scarb(t), _foundry(t), _created_at(t)),
-        default=None,
+    # Scarb release candidates of versions without a stable release yet (e.g. every
+    # 2.23.0-rc.N while the latest stable is 2.22.0), the latest run of each pairing.
+    # Once the stable version is out, its RCs are dropped.
+    latest_stable_base = _scarb(last_scarbs[-1]).base if last_scarbs else None
+    upcoming_rcs = sorted(
+        latest_by(
+            (
+                t
+                for t in all_release
+                if not _scarb(t).is_stable
+                and (latest_stable_base is None or _scarb(t).base > latest_stable_base)
+            ),
+            key=lambda t: (_scarb(t), _foundry(t)),
+        ),
+        key=lambda t: (_scarb(t), _foundry(t)),
     )
-    if latest_rc and last_scarbs and _scarb(latest_rc) < _scarb(last_scarbs[-1]):
-        latest_rc = None
+    latest_rc = upcoming_rcs[-1] if upcoming_rcs else None
 
     # Nightly vs (Latest) Release
     latest_release = [*last_scarbs[-1:], *([latest_rc] if latest_rc else [])]
@@ -96,6 +106,14 @@ def make_slices(reports: list[ReportInfo], now: datetime | None = None) -> list[
     push_slice(f"Last {len(last_nightlies)} Nightlies", last_nightlies)
 
     push_slice(f"Last {len(last_scarbs)} Scarbs", last_scarbs)
+
+    upcoming_bases = sorted({_scarb(t).base for t in upcoming_rcs})
+    push_slice(
+        f"{'.'.join(map(str, upcoming_bases[0]))} RCs"
+        if len(upcoming_bases) == 1
+        else "Upcoming RCs",
+        upcoming_rcs,
+    )
 
     # All Foundries the last stable Scarbs were run with, ordered by Foundry. Only shown
     # (and needed for retention) if some Scarb was run with more than one Foundry.
