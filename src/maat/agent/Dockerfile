@@ -23,7 +23,7 @@ ENV ASDF_DATA_DIR=/opt/asdf
 ENV PATH="$ASDF_DATA_DIR/shims:$CARGO_HOME/bin:/root/.local/bin:$PATH"
 
 # Install some build essentials and rustup-init.
-RUN dnf install -y gcc-c++ git make ripgrep rustup && dnf clean all
+RUN dnf install -y gcc-c++ git jq make ripgrep rustup && dnf clean all
 
 # Preconfigure Git to allow commiting from within the agent.
 RUN <<EOF
@@ -112,3 +112,7 @@ EOF
 # Add all agent binaries to /root/.local/bin.
 ADD --chmod=0755 bin/* /root/.local/bin
 COPY --from=nodejs-builder /nodejs/out/maat-test-ls.js /root/.local/bin/maat-test-ls
+
+# Keep the crates Cargo downloads in the cache, so they outlive the setup step that fetched them.
+# This comes last because the Rust install above has to stay in /opt/cargo, which PATH points to.
+ENV CARGO_HOME="$MAAT_CACHE/cargo"

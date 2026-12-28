@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Downloads everything the later steps need, because they run without a network.
+
+scarb fetch
+
+# `scarb fetch` runs `cargo fetch` for proc macros, but skips the ones that ship a prebuilt
+# library. The build still compiles those from source unless the project allows the prebuilt,
+# so fetch the crates of every proc macro package here.
+scarb metadata --format-version 1 \
+  | jq -r '.packages[] | select(any(.targets[]; .kind == "cairo-plugin")) | .root' \
+  | while read -r root; do
+      [ ! -f "$root/Cargo.toml" ] || cargo fetch --manifest-path "$root/Cargo.toml"
+    done
