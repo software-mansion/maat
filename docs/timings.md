@@ -58,8 +58,9 @@ their timings include.
 
 3) fetch (setup)
 
-  - Command: `scarb fetch`
-  - Purpose: Resolve and download dependencies for the whole workspace.
+  - Command: `maat-fetch`
+  - Purpose: Resolve and download dependencies for the whole workspace. Runs `scarb fetch`, then
+    `cargo fetch` for every proc macro package, so that later steps can build them offline.
 
 4) tree (regular)
 

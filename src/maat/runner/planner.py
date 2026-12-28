@@ -36,7 +36,7 @@ def _workflow(project: EcosystemProject, scarb: str) -> list[Step]:
         Step(run="maat-patch", setup=True, workdir=project.workdir),
         Step(
             name="fetch",
-            run="scarb fetch",
+            run="maat-fetch",
             setup=True,
             checkout=False,
             workdir=project.workdir,

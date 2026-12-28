@@ -127,7 +127,7 @@ own limits. It is enforced in several independent places, so no single mistake o
 | Egress allowed only to TCP 80/443, plus DNS to `8.8.8.8` and `8.8.4.4` | A VM can download images, packages and sources, and nothing else. |
 | Ingress from `35.235.240.0/20` only | Only IAP can connect in, and IAP authenticates before forwarding. Everything else is denied. |
 | `--no-service-account --no-scopes` | The VM holds no GCP credentials, so it cannot call the API even for resources it could route to. |
-| No network for steps after setup | Only setup steps (checkout, patching, `scarb fetch`) run in a container with a network. Every later step — builds, lints, tests, the language server — runs with `--network none` and `SCARB_OFFLINE=true`. |
+| No network for steps after setup | Only setup steps (checkout, patching, `maat-fetch`) run in a container with a network. Every later step — builds, lints, tests, the language server — runs with `--network none` and `SCARB_OFFLINE=true`. |
 | Link-local range dropped for containers | Containers cannot reach the instance metadata service. `scripts/gcp/startup.sh` adds the rule and points Docker at public DNS instead. |
 | Reduced container privileges | Step containers keep only the `CHOWN`, `DAC_OVERRIDE` and `FOWNER` capabilities and run with `no-new-privileges`. |
 
@@ -147,7 +147,8 @@ which is what lets OS Login and the startup script work on the VM itself. With n
 attached it holds no tokens, and containers are kept away from it by the rule in `startup.sh`.
 
 Because steps after setup have no network, a project whose build or tests download something will
-fail there. That is intended: anything a project needs has to be fetched by `scarb fetch`.
+fail there. That is intended: anything a project needs has to be fetched by `maat-fetch`, which
+runs `scarb fetch` and then `cargo fetch` for every proc macro package.
 
 The registry login used to pull the sandbox image is removed from the VM as soon as the pull
 finishes.
