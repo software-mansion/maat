@@ -32,10 +32,10 @@ jobs:
         with:
           fetch-depth: 0
 
-      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: astral-sh/setup-uv@v10.4.2
       - run: uv sync
 
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version-file: .tool-versions
           cache: 'npm'
@@ -48,7 +48,7 @@ jobs:
         working-directory: frontend
 
       - uses: actions/configure-pages@v6.0.0
-      - uses: actions/upload-pages-artifact@v5.0.0
+      - uses: actions/upload-pages-artifact@v5.0.1
         id: deployment
         with:
           path: frontend/dist/
@@ -79,7 +79,7 @@ jobs:
           ENCODED_NAME=$(echo -n ${{ toJSON(github.event.inputs.experiment_name) }} | jq -Rr @uri)
           echo "encoded_name=$ENCODED_NAME" >> $GITHUB_OUTPUT
       - name: Notifying the team about new report upload
-        uses: slackapi/slack-github-action@v4.0.0
+        uses: slackapi/slack-github-action@v4.1.0
         with:
           webhook: ${{ secrets.SLACK_NEW_MAAT_REPORT_WEBHOOK_URL }}
           webhook-type: webhook-trigger
